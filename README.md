@@ -28,31 +28,60 @@ Salted client keys now use HMAC-SHA-256 with a versioned domain. Existing salted
 
 ## Usage
 
+`RateLimiter` accepts a caller-supplied key; it does not authenticate request headers. Use an address obtained from a trusted network boundary. A salt anonymizes the stored key but does not make an untrusted header trustworthy.
+
+### Cloudflare Workers
+
+Use `cf-connecting-ip` only when requests reach the Worker through Cloudflare's trusted edge and the origin cannot be reached directly.
+
 ```typescript
 import { RateLimiter } from 'edge-rate-limiter';
 
 const limiter = new RateLimiter({
   limit: 100, // 100 requests
   windowMs: 60_000, // per minute
-  salt: process.env.RATE_LIMIT_SALT, // Optional Zero-PII salt
 });
 
-export async function handleRequest(request: Request) {
-  const ip = request.headers.get('cf-connecting-ip') || '127.0.0.1';
-  const result = await limiter.consume(ip);
-  const headers = limiter.getHeaders(result);
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const clientIp = request.headers.get('cf-connecting-ip');
+    if (!clientIp) return new Response('Client address unavailable', { status: 400 });
 
-  if (!result.success) {
-    return new Response('Too Many Requests', { status: 429, headers });
+    const result = await limiter.consume(clientIp);
+    const headers = limiter.getHeaders(result);
+    if (!result.success) return new Response('Too Many Requests', { status: 429, headers });
+
+    return new Response('OK', { headers });
+  },
+};
+```
+
+### Node.js
+
+For a directly exposed Node.js server, use the transport peer address. Behind a reverse proxy, only use forwarded client-address data after configuring the framework to trust specific proxy peers and preventing direct access to the origin. Do not trust arbitrary `CF-Connecting-IP` or `X-Forwarded-For` request headers.
+
+```typescript
+import { createServer } from 'node:http';
+import { RateLimiter } from 'edge-rate-limiter';
+
+const limiter = new RateLimiter({ limit: 100, windowMs: 60_000 });
+
+createServer(async (request, response) => {
+  const clientIp = request.socket.remoteAddress;
+  if (!clientIp) {
+    response.writeHead(400).end('Client address unavailable');
+    return;
   }
 
-  return new Response('OK', { headers });
-}
+  const result = await limiter.consume(clientIp);
+  response.writeHead(result.success ? 200 : 429, limiter.getHeaders(result));
+  response.end(result.success ? 'OK' : 'Too Many Requests');
+}).listen(3000);
 ```
 
 The built-in store and per-store lock protect concurrent requests only inside one JavaScript isolate. A custom `get`/`set` store does not provide an atomic update across isolates or machines; use a single-owner service such as a Durable Object when a quota must hold globally. Cloudflare KV and Cache API do not provide that guarantee.
 
-Provide a secret `salt` containing at least 32 UTF-8 bytes to avoid storing raw client keys. If `salt` is omitted, the store key is the raw identifier; `anonymizeClient` always requires the secret.
+Provide a secret `salt` containing at least 32 UTF-8 bytes to avoid storing raw client keys. If `salt` is omitted, the store key is the raw identifier; `anonymizeClient` always requires the secret. Configure the salt from the server or Worker secret store when initializing the limiter.
 
 ---
 
