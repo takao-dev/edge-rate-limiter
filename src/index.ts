@@ -107,12 +107,17 @@ export class RateLimiter {
     };
   }
 
+  private async storageKey(rawKey: string): Promise<string> {
+    const identity = this.salt ? await anonymizeClient(rawKey, this.salt) : rawKey;
+    return `rate-limit:v2:${this.windowMs}:${this.limit}:${identity.length}:${identity}`;
+  }
+
   /**
    * Check if a client key is currently under a penalty block.
    */
   async checkBlocked(rawKey: string): Promise<{ blocked: boolean; remainingMs: number }> {
     if (typeof rawKey !== 'string' || rawKey.length === 0) throw new Error('Client key must be a non-empty string');
-    const key = this.salt ? await anonymizeClient(rawKey, this.salt) : rawKey;
+    const key = await this.storageKey(rawKey);
     const release = await this.acquireLock(key);
     try {
       const entry = await this.store.get(key);
@@ -137,7 +142,7 @@ export class RateLimiter {
   async block(rawKey: string, durationMs: number): Promise<void> {
     if (typeof rawKey !== 'string' || rawKey.length === 0) throw new Error('Client key must be a non-empty string');
     if (!Number.isFinite(durationMs) || durationMs <= 0) throw new Error('Block duration must be positive and finite');
-    const key = this.salt ? await anonymizeClient(rawKey, this.salt) : rawKey;
+    const key = await this.storageKey(rawKey);
     const release = await this.acquireLock(key);
     try {
       const now = Date.now();
@@ -191,7 +196,7 @@ export class RateLimiter {
       throw new Error('Rate limit and cost must be positive finite numbers');
     }
 
-    const key = this.salt ? await anonymizeClient(rawKey, this.salt) : rawKey;
+    const key = await this.storageKey(rawKey);
     const release = await this.acquireLock(key);
 
     try {

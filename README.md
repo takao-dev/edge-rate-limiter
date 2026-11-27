@@ -24,11 +24,17 @@ Salted client keys now use HMAC-SHA-256 with a versioned domain. Existing salted
 - **IETF RateLimit Header Generation**: Automatically produces `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, and `Retry-After` headers.
 - **Pluggable Storage**: Includes an in-memory fixed-window store. A custom store can persist quota state across requests.
 
+The default in-memory store holds at most 10,000 live identities. At capacity it rejects new identities instead of evicting active quotas; use a suitably sized shared store and aggregate admission limits for high-cardinality public traffic.
+
 ---
 
 ## Usage
 
 `RateLimiter` accepts a caller-supplied key; it does not authenticate request headers. Use an address obtained from a trusted network boundary. A salt anonymizes the stored key but does not make an untrusted header trustworthy.
+
+Shared stores coordinate quota only between limiter instances with the same `windowMs` and base `limit`. Different window policies use separate storage keys, so one policy cannot reset another policy's active quota.
+
+The policy-scoped key format changes persisted store keys. After upgrading, active buckets under the previous format are not read and affected clients begin a new quota window; plan this bounded reset during deployment.
 
 ### Cloudflare Workers
 
@@ -58,7 +64,7 @@ export default {
 
 ### Node.js
 
-For a directly exposed Node.js server, use the transport peer address. Behind a reverse proxy, only use forwarded client-address data after configuring the framework to trust specific proxy peers and preventing direct access to the origin. Do not trust arbitrary `CF-Connecting-IP` or `X-Forwarded-For` request headers.
+For a directly exposed Node.js server, use the transport peer address. Behind a reverse proxy, only use forwarded client-address data after configuring the framework to trust specific proxy peers and preventing direct access to the origin. Do not trust arbitrary `CF-Connecting-IP` or `X-Forwarded-For` request headers. `cf-connecting-ip` is trustworthy only when the request has passed through Cloudflare and clients cannot reach the origin directly.
 
 ```typescript
 import { createServer } from 'node:http';

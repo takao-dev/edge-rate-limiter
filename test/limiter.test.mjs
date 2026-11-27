@@ -264,6 +264,24 @@ test('shared stores serialize same-key operations across limiter instances', asy
   assert.equal(results.filter((result) => result.success).length, 10);
 });
 
+test('shared stores keep different window policies from resetting each other', async () => {
+  const store = new MemoryRateLimiterStore();
+  const longWindow = new RateLimiter({ limit: 3, windowMs: 10_000, store });
+  const shortWindow = new RateLimiter({ limit: 3, windowMs: 100, store });
+  const originalNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    assert.equal((await longWindow.consume('shared-client', 2)).success, true);
+    now += 200;
+    assert.equal((await shortWindow.consume('shared-client')).success, true);
+    assert.equal((await longWindow.consume('shared-client')).success, true);
+    assert.equal((await longWindow.consume('shared-client')).success, false);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
 test('invalid costs and a full store fail closed without evicting a blocked client', async () => {
   const store = new MemoryRateLimiterStore(1);
   const limiter = new RateLimiter({ limit: 1, windowMs: 5000, store });
